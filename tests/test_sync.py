@@ -2,7 +2,7 @@ from collections import OrderedDict
 from pickle import dumps, loads
 from unittest.mock import Mock
 
-from pytest import raises
+from pytest import mark, raises
 
 from pyee import EventEmitter
 
@@ -295,6 +295,70 @@ def test_once_is_removed_before_reentrant_emit():
     assert ee.emit("event", 3) is True
     assert calls[-1] == ("persistent", 3)
     assert len(calls) == 4
+
+
+@mark.parametrize("replacement", ["once", "on"])
+def test_once_replacement_during_emit(replacement: str) -> None:
+    ee = EventEmitter()
+    calls: list[int] = []
+
+    def listener(value: int) -> None:
+        calls.append(value)
+
+    def replace_listener(value: int) -> None:
+        ee.remove_listener("event", listener)
+        if replacement == "once":
+            assert ee.once("event", listener) is listener
+        else:
+            assert ee.on("event", listener) is listener
+
+    ee.once("event", replace_listener)
+    ee.once("event", listener)
+
+    assert ee.emit("event", 1) is True
+    assert calls == []
+    assert ee.listeners("event") == [listener]
+    assert ee.event_names() == {"event"}
+
+    assert ee.emit("event", 2) is True
+    assert calls == [2]
+
+    if replacement == "once":
+        assert ee.listeners("event") == []
+        assert ee.event_names() == set()
+        assert ee.emit("event", 3) is False
+        assert calls == [2]
+    else:
+        assert ee.listeners("event") == [listener]
+        assert ee.emit("event", 3) is True
+        assert calls == [2, 3]
+
+
+def test_once_removed_during_emit_preserves_other_event() -> None:
+    ee = EventEmitter()
+    calls: list[int] = []
+
+    def listener(value: int) -> None:
+        calls.append(value)
+
+    def remove_listener(value: int) -> None:
+        ee.remove_listener("event", listener)
+
+    ee.once("event", remove_listener)
+    ee.once("event", listener)
+    ee.once("other", listener)
+
+    assert ee.emit("event", 1) is True
+    assert calls == []
+    assert ee.listeners("event") == []
+    assert ee.listeners("other") == [listener]
+    assert ee.event_names() == {"other"}
+
+    assert ee.emit("other", 2) is True
+    assert calls == [2]
+    assert ee.event_names() == set()
+    assert ee.emit("event", 3) is False
+    assert calls == [2]
 
 
 def test_listeners():
