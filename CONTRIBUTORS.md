@@ -36,3 +36,4 @@ Listed in no particular order:
 - Anish Pentyala @anishpentyala
 - Francesco Pezzella @FrancescoPezzella
 - Nithish Reddy @nithishreddy5771
+- @cowdedroyal
