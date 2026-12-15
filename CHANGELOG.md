@@ -2,6 +2,7 @@
 
 ## xxxx.yy.zz Version x.y.z
 
+- 🤖 Track cancelled asyncio handlers until their cleanup and error handlers finish.
 - 🤖 Honor supplied executors regardless of their truth value.
 
 ## 2026/11/14 Version 16.1.0

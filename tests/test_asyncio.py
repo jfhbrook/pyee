@@ -367,3 +367,159 @@ async def test_error_does_not_check_exception_truthiness(
     assert len(received) == 1
     assert received[0] is error
     assert ee.complete
+
+
+@pytest.mark.asyncio
+async def test_cancel_waits_for_handler_cleanup() -> None:
+    ee = AsyncIOEventEmitter(loop=get_running_loop())
+    handler_started = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    cleanup_finished = asyncio.Event()
+    waiter_started = asyncio.Event()
+
+    @ee.on("event")
+    async def event_handler() -> None:
+        try:
+            handler_started.set()
+            await asyncio.Event().wait()
+        finally:
+            cleanup_started.set()
+            await release_cleanup.wait()
+            cleanup_finished.set()
+
+    async def wait_for_handlers() -> None:
+        waiter_started.set()
+        await ee.wait_for_complete()
+
+    waiter = None
+    try:
+        ee.emit("event")
+        await wait_for(handler_started.wait(), 1)
+        ee.cancel()
+        await wait_for(cleanup_started.wait(), 1)
+
+        complete_during_cleanup = ee.complete
+        waiter = asyncio.create_task(wait_for_handlers())
+        await wait_for(waiter_started.wait(), 1)
+
+        assert (complete_during_cleanup, waiter.done()) == (False, False)
+
+        release_cleanup.set()
+        await wait_for(waiter, 1)
+        assert cleanup_finished.is_set()
+        assert ee.complete
+    finally:
+        release_cleanup.set()
+        await wait_for(cleanup_finished.wait(), 1)
+        if waiter is not None:
+            await asyncio.gather(waiter, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_cancel_tracks_handler_that_suppresses_cancellation() -> None:
+    ee = AsyncIOEventEmitter(loop=get_running_loop())
+    handler_started = asyncio.Event()
+    cancellation_observed = asyncio.Event()
+    release_handler = asyncio.Event()
+    handler_finished = asyncio.Event()
+    waiter_started = asyncio.Event()
+
+    @ee.on("event")
+    async def event_handler() -> None:
+        try:
+            handler_started.set()
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancellation_observed.set()
+            await release_handler.wait()
+            handler_finished.set()
+
+    async def wait_for_handlers() -> None:
+        waiter_started.set()
+        await ee.wait_for_complete()
+
+    waiter = None
+    try:
+        ee.emit("event")
+        await wait_for(handler_started.wait(), 1)
+        ee.cancel()
+        await wait_for(cancellation_observed.wait(), 1)
+
+        complete_during_handler = ee.complete
+        waiter = asyncio.create_task(wait_for_handlers())
+        await wait_for(waiter_started.wait(), 1)
+
+        assert (complete_during_handler, waiter.done()) == (False, False)
+
+        release_handler.set()
+        await wait_for(waiter, 1)
+        assert handler_finished.is_set()
+        assert ee.complete
+    finally:
+        release_handler.set()
+        await wait_for(handler_finished.wait(), 1)
+        if waiter is not None:
+            await asyncio.gather(waiter, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_cancel_drains_async_error_handler() -> None:
+    ee = AsyncIOEventEmitter(loop=get_running_loop())
+    handler_started = asyncio.Event()
+    error_started = asyncio.Event()
+    release_error = asyncio.Event()
+    error_finished = asyncio.Event()
+    waiter_started = asyncio.Event()
+    received: list[Exception] = []
+    error = PyeeTestError("cleanup failed")
+
+    @ee.on("event")
+    async def event_handler() -> None:
+        try:
+            handler_started.set()
+            await asyncio.Event().wait()
+        finally:
+            raise error
+
+    @ee.on("error")
+    async def handle_error(exc: Exception) -> None:
+        error_started.set()
+        await release_error.wait()
+        received.append(exc)
+        error_finished.set()
+
+    async def wait_for_handlers() -> None:
+        waiter_started.set()
+        await ee.wait_for_complete()
+
+    waiter = None
+    try:
+        ee.emit("event")
+        await wait_for(handler_started.wait(), 1)
+        ee.cancel()
+
+        # The task has failed, but its completion callback still has to emit
+        # the error and schedule the asynchronous error handler.
+        await sleep(0)
+        complete_before_error_callback = ee.complete
+        await wait_for(error_started.wait(), 1)
+        complete_during_error_handler = ee.complete
+
+        waiter = asyncio.create_task(wait_for_handlers())
+        await wait_for(waiter_started.wait(), 1)
+        assert (
+            complete_before_error_callback,
+            complete_during_error_handler,
+            waiter.done(),
+        ) == (False, False, False)
+
+        release_error.set()
+        await wait_for(waiter, 1)
+        assert received == [error]
+        assert ee.complete
+    finally:
+        release_error.set()
+        await wait_for(error_finished.wait(), 1)
+        if waiter is not None:
+            await asyncio.gather(waiter, return_exceptions=True)

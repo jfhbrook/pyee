@@ -150,7 +150,7 @@ class AsyncIOEventEmitter(EventEmitter):
 
     def cancel(self: Self) -> None:
         """
-        Cancel all pending tasks. For example:
+        Request cancellation of all pending tasks. For example:
 
         ```py
         @ee.on('event')
@@ -162,16 +162,20 @@ class AsyncIOEventEmitter(EventEmitter):
 
         ee.cancel()
 
-        # async_handler execution has been canceled
+        await ee.wait_for_complete()
+
+        # async_handler has finished cancellation cleanup
         ```
 
         This is useful if you're attempting to shut down your application and
         attempts at a graceful shutdown via `wait_for_complete` have failed.
+        Tasks may perform asynchronous cleanup or suppress cancellation. They
+        remain tracked until they finish, so `wait_for_complete` can await them
+        and `complete` remains `False` while they are still running.
         """
         for fut in self._waiting:
             if not fut.done() and not fut.cancelled():
                 fut.cancel()
-        self._waiting.clear()
 
     @property
     def complete(self: Self) -> bool:
@@ -199,4 +203,7 @@ class AsyncIOEventEmitter(EventEmitter):
         Returns:
             `True` when no handler futures are pending, otherwise `False`.
         """
-        return not self._waiting
+        # Cancelled futures are already finished and their callbacks cannot
+        # schedule error handlers. Keep other futures tracked until their
+        # callbacks have run, since those may schedule more work.
+        return all(fut.cancelled() for fut in self._waiting)
