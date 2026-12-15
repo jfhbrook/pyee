@@ -1,11 +1,37 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
+from contextlib import contextmanager
+from threading import Condition, local
 from types import TracebackType
 from typing import Any, Self
 
 from pyee.base import EventEmitter
 
 __all__ = ["ExecutorEventEmitter"]
+
+
+_executor_context = local()
+
+
+@contextmanager
+def _handler_context(emitter_id: int) -> Iterator[None]:
+    previous = getattr(_executor_context, "emitters", ())
+    _executor_context.emitters = (*previous, emitter_id)
+    try:
+        yield
+    finally:
+        _executor_context.emitters = previous
+
+
+def _run_handler(
+    emitter_id: int,
+    f: Callable,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    # A module-level callable keeps ProcessPoolExecutor's pickle requirements.
+    with _handler_context(emitter_id):
+        return f(*args, **kwargs)
 
 
 class ExecutorEventEmitter(EventEmitter):
@@ -53,6 +79,9 @@ class ExecutorEventEmitter(EventEmitter):
             self._executor: Executor = executor
         else:
             self._executor = ThreadPoolExecutor()
+        self._condition = Condition()
+        self._pending = 0
+        self._shutdown_requested = False
 
     def _emit_run(
         self: Self,
@@ -60,25 +89,66 @@ class ExecutorEventEmitter(EventEmitter):
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> None:
-        future: Future = self._executor.submit(f, *args, **kwargs)
+        with self._condition:
+            if self._shutdown_requested and id(self) not in getattr(
+                _executor_context, "emitters", ()
+            ):
+                raise RuntimeError("cannot schedule new futures after shutdown")
+            self._pending += 1
+
+        try:
+            future: Future = self._executor.submit(
+                _run_handler, id(self), f, args, kwargs
+            )
+        except BaseException:
+            self._finish_handler()
+            raise
 
         @future.add_done_callback
         def _callback(f: Future) -> None:
-            if f.cancelled():
-                return
-            exc: BaseException | None = f.exception()
-            if isinstance(exc, Exception):
-                self.emit("error", exc)
-            elif exc is not None:
-                raise exc
+            try:
+                with _handler_context(id(self)):
+                    if f.cancelled():
+                        return
+                    exc: BaseException | None = f.exception()
+                    if isinstance(exc, Exception):
+                        self.emit("error", exc)
+                    elif exc is not None:
+                        raise exc
+            finally:
+                # A completed Future can still be dispatching an error handler.
+                self._finish_handler()
+
+    def _finish_handler(self: Self) -> None:
+        with self._condition:
+            self._pending -= 1
+            if self._pending == 0:
+                self._condition.notify_all()
 
     def shutdown(self: Self, wait: bool = True) -> None:
         """Call `shutdown` on the internal executor.
 
         Args:
             wait: Passed through to `Executor.shutdown`. `True` waits until
-                queued work finishes. Defaults to `True`.
+                handlers and their completion callbacks, including emitted
+                errors and cascaded events, finish before closing the executor.
+                `False` closes it immediately without waiting. Defaults to
+                `True`.
+
+        Raises:
+            RuntimeError: A handler cannot wait for its own completion by
+                calling `shutdown(wait=True)`. This requests non-waiting
+                shutdown before raising.
         """
+        if wait and id(self) in getattr(_executor_context, "emitters", ()):
+            self.shutdown(wait=False)
+            raise RuntimeError("cannot wait for shutdown from an event handler")
+
+        with self._condition:
+            self._shutdown_requested = True
+            if wait:
+                while self._pending:
+                    self._condition.wait()
 
         self._executor.shutdown(wait=wait)
 

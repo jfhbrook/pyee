@@ -4,6 +4,7 @@
 
 - 🤖 Track cancelled asyncio handlers until their cleanup and error handlers finish.
 - 🤖 Preserve replacement listeners registered while an event is being emitted.
+- 🤖 Wait for executor handlers and their error callbacks before shutting down with `wait=True`.
 - 🤖 Honor supplied executors regardless of their truth value.
 
 ## 2026/11/14 Version 16.1.0
