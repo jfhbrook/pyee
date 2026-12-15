@@ -2,6 +2,7 @@
 
 ## xxxx.yy.zz Version x.y.z
 
+- 🤖 Preserve replacement listeners registered while an event is being emitted.
 - 🤖 Honor supplied executors regardless of their truth value.
 
 ## 2026/11/14 Version 16.1.0
