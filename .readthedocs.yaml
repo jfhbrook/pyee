@@ -3,8 +3,8 @@ version: 2
 build:
   os: ubuntu-lts-latest
   tools:
-    python: "3.12"
-    nodejs: "20"
+    python: "3.14"
+    nodejs: "26"
 
 mkdocs:
   configuration: mkdocs.yml
@@ -12,5 +12,7 @@ mkdocs:
 
 python:
   install:
-    - requirements: requirements_dev.txt
-    - path: ".[dev]"
+    - method: uv
+      command: sync
+      groups:
+        - dev
