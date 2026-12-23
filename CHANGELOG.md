@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026/12/23 Version 16.1.2
+
+- Fix the ReadTheDocs build by installing with `uv`
+
 ## 2026/12/19 Version 16.1.1
 
 - 🤖 Track cancelled asyncio handlers until their cleanup and error handlers finish.
