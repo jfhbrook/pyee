@@ -42,6 +42,30 @@ async def test_emit() -> None:
 
 
 @pytest.mark.asyncio
+async def test_awaitable_result() -> None:
+    """Track a custom awaitable returned by a synchronous handler."""
+    ee = AsyncIOEventEmitter()
+    error = PyeeTestError()
+    errors: list[Exception] = []
+
+    async def work() -> None:
+        await sleep(0)
+        raise error
+
+    class Result:
+        def __await__(self):
+            return work().__await__()
+
+    ee.on("event", Result)
+    ee.on("error", errors.append)
+    ee.emit("event")
+    assert not ee.complete
+    await ee.wait_for_complete()
+    assert errors == [error]
+    assert ee.complete
+
+
+@pytest.mark.asyncio
 async def test_once_emit() -> None:
     """Test that AsyncIOEventEmitter also wrap coroutines when
     using once
