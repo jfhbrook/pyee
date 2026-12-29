@@ -1,6 +1,7 @@
-from asyncio import AbstractEventLoop, Future, ensure_future, iscoroutine, wait
+from asyncio import AbstractEventLoop, Future, ensure_future, wait
 from collections.abc import Callable
-from typing import Any, Self, cast
+from inspect import isawaitable
+from typing import Any, Self
 
 from pyee.base import EventEmitter
 
@@ -17,7 +18,7 @@ class AsyncIOEventEmitter(EventEmitter):
         await returns_a_future()
     ```
 
-    On emit, the event emitter  will automatically schedule the coroutine using
+    On emit, the event emitter schedules coroutines and other awaitables using
     `asyncio.ensure_future` and the configured event loop (defaults to
     `asyncio.get_event_loop()`).
 
@@ -94,21 +95,14 @@ class AsyncIOEventEmitter(EventEmitter):
         kwargs: dict[str, Any],
     ) -> None:
         try:
-            coro: Any = f(*args, **kwargs)
+            result: Any = f(*args, **kwargs)
         except Exception as exc:  # noqa
             self.emit("error", exc)
         else:
-            if iscoroutine(coro):
-                if self._loop:
-                    # ensure_future is *extremely* cranky about the types here,
-                    # but this is relatively well-tested and I think the types
-                    # are more strict than they should be
-                    fut: Any = ensure_future(cast(Any, coro), loop=self._loop)
-                else:
-                    fut = ensure_future(cast(Any, coro))
-
-            elif isinstance(coro, Future):
-                fut = cast(Any, coro)
+            if isinstance(result, Future):
+                fut = result
+            elif isawaitable(result):
+                fut = ensure_future(result, loop=self._loop)
             else:
                 return
 

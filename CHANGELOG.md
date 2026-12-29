@@ -1,5 +1,9 @@
 # Changelog
 
+## xxxx.yy.zz Version x.y.z
+
+- 🤖 Track custom awaitables returned by asyncio listeners so shutdown waits for them and failures reach error handlers.
+
 ## 2026/12/23 Version 16.1.2
 
 - Fix the ReadTheDocs build by installing with `uv`
